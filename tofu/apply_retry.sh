@@ -4,7 +4,7 @@
 # Servers that were created stay (lifecycle ignore_changes on availability_domain).
 #   ./apply_retry.sh [max_rounds]
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 ROUNDS=${1:-30}
 LOG=$(mktemp)
 for round in $(seq 1 "$ROUNDS"); do

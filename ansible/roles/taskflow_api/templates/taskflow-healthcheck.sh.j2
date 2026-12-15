@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# Restarts the TaskFlow API when it is running but does not answer /health (hung, not crashed -
+# a crash is already handled by Restart=always). Run every minute by taskflow-healthcheck.timer.
+set -uo pipefail
+
+state=$(systemctl is-active taskflow)
+# stopped on purpose by an operator: leave it alone
+[[ $state == inactive ]] && exit 0
+
+if [[ $state == active ]]; then
+  for _ in 1 2 3; do
+    curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:{{ app_port }}/health && exit 0
+    sleep 5
+  done
+  echo "taskflow is $state but /health did not answer 3 times - restarting"
+else
+  echo "taskflow is $state - resetting the start limit and starting it again"
+fi
+systemctl reset-failed taskflow
+systemctl restart taskflow

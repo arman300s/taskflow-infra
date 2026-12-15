@@ -1,0 +1,55 @@
+# Uptime monitor: every 15 minutes from GitHub, i.e. from outside our cloud.
+# Down -> the run fails and an issue labelled "outage" is opened (GitHub e-mails both).
+# Up again -> the open outage issue is closed with the time of recovery.
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Public pages answer
+        id: check
+        run: |
+          host=$(sed -n 's/^ *tf-web: { ansible_host: \([^,]*\),.*/\1/p' ansible/inventory/hosts.yml)
+          echo "url=http://$host" >> "$GITHUB_OUTPUT"
+          fail=0
+          for path in / /api/health /status/; do
+            if curl -fsS -o /dev/null --max-time 10 --retry 3 --retry-delay 10 --retry-all-errors "http://$host$path"; then
+              echo "up    $path"
+            else
+              echo "DOWN  $path"; fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Open an outage issue
+        if: failure()
+        env:
+          URL: ${{ steps.check.outputs.url }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create outage --color B60205 --description "TaskFlow is down" 2>/dev/null || true
+          if [ "$(gh issue list --label outage --state open --json number --jq length)" = 0 ]; then
+            gh issue create --label outage --title "TaskFlow is down" \
+              --body "$URL does not answer (checked $(date -u '+%F %T UTC')). Run: $RUN. What to do: RUNBOOK.md"
+          fi
+
+      - name: Close the outage issue
+        if: success()
+        run: |
+          for n in $(gh issue list --label outage --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Up again at $(date -u '+%F %T UTC')."
+          done

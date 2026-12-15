@@ -55,9 +55,15 @@ variable "servers" {
   # Frankfurt has had no free A1 capacity ("Out of host capacity"), so the API role runs on
   # tf-web. When A1 is available again, use the commented line to give tf-app its own VM.
   default = {
-    tf-web = { role = "web", private_ip = "10.0.0.21",  shape = "VM.Standard.E2.1.Micro", ad = 2 }
+    tf-web = { role = "web", private_ip = "10.0.0.21", shape = "VM.Standard.E2.1.Micro", ad = 2 }
     tf-app = { role = "app", host_on = "tf-web" }
     # tf-app = { role = "app", private_ip = "10.0.0.209", shape = "VM.Standard.A1.Flex", ocpus = 1, memory_gb = 6 }
-    tf-db  = { role = "db",  private_ip = "10.0.0.165", shape = "VM.Standard.E2.1.Micro", ad = 2 }
+    tf-db = { role = "db", private_ip = "10.0.0.165", shape = "VM.Standard.E2.1.Micro", ad = 2 }
   }
+}
+
+variable "backup_link_expires" {
+  description = "Expiry of the pre-authenticated backup links (RFC 3339). Move it forward and apply to renew them."
+  type        = string
+  default     = "2027-12-31T00:00:00Z"
 }

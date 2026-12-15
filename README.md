@@ -63,10 +63,33 @@ make image     # build armanj8543foiun/taskflow-status (arm64 + amd64) and push 
 Needs `~/.oci/config` (OCI API key), `tofu/terraform.tfvars` (see the `.example`),
 the vault password in `~/.ansible/taskflow_vault_pass` and `ansible-galaxy collection install -r ansible/requirements.yml`.
 
+## Final – rollout button and reliability (`.github/`, `scripts/`, `RUNBOOK.md`)
+
+| File | Purpose |
+|---|---|
+| `.github/workflows/ci.yml` | every push / PR: API tests, shellcheck, Ansible syntax, `tofu validate`, docker build |
+| `.github/workflows/deploy.yml` | push to main → CI → **Review deployments → Approve** → release; manual `deploy` / `rollback` |
+| `.github/workflows/uptime.yml` | every 15 min from GitHub: site down → red run + `outage` issue, closed when it is up again |
+| `scripts/release.sh` | release as `automation_bot`: new release dir, atomic symlink switch, `/health` check, **automatic rollback** |
+| `scripts/test_api.sh` | starts the API locally and calls every endpoint (CI and laptop) |
+| `ansible/roles/backup`, `ansible/restore.yml` | daily off-site backups (PostgreSQL + tasks.json) to an OCI bucket, restore where data is missing |
+| `tofu/backup.tf` | the bucket (versioned, kept by `make down`), write-only link for servers, read link for restore |
+| `RUNBOOK.md` | what breaks, what heals itself, what to run, drills, GitHub setup |
+
+Self-healing on the servers: `Restart=always` (crash), `taskflow-healthcheck.timer` (hung process),
+`recovery_action = RESTORE_INSTANCE` (OCI restarts a VM after a host failure).
+
+```bash
+make deploy | rollback | releases   # releases from the laptop, same script as the pipeline
+make backup | restore               # off-site backups now / restore missing data (FORCE=1 overwrites)
+make recover                        # lost VM: re-create it, set it up, restore data, smoke tests
+```
+
 ## SIS4 – Ansible (`ansible/`)
 
 `site.yml` builds everything of SIS1–SIS3 from plain Ubuntu 24.04 VMs with 10 roles
-(common, filesystem, users, packages, firewall, postgresql, taskflow_api, nginx, status_app, smoke)
+(common, filesystem, users, packages, firewall, postgresql, taskflow_api, nginx, status_app, smoke;
+the final adds `backup`)
 and ends with the smoke tests (`smoke.yml` runs them alone). Secrets: `group_vars/all/vault.yml` (ansible-vault).
 
 ## SIS5 – container image and OpenTofu (`status-app/`, `tofu/`)
@@ -85,7 +108,7 @@ sudo snap install multipass
 ./oracle/run_sis1.sh                # SIS1 on Oracle Cloud
 ./oracle/run_sis2.sh                # SIS2 on Oracle Cloud
 ./sis3/run_sis3.sh                  # SIS3 + smoke tests
-./oracle/deploy.sh                  # release a new version
+make deploy                         # release a new version (or push + approve in GitHub)
 ```
 
 ## Roles

@@ -1,4 +1,5 @@
 # SIS2: TaskFlow API as a sandboxed systemd service on tf-app
+# Final: the same release layout as scripts/release.sh (CI), health check timer for a hung process
 - name: Python runtime
   ansible.builtin.apt:
     name: [python3, python3-venv, python3-pip]
@@ -15,27 +16,39 @@
   no_log: true
   notify: Restart taskflow
 
-- name: Release directory
+# the CI bot (automation_bot) creates, switches and removes releases here
+- name: Releases directory writable by the automation group (access + default ACL)
+  ansible.posix.acl:
+    path: "/opt/{{ app_name }}/releases"
+    entity: tf-automation
+    etype: group
+    permissions: rwx
+    default: "{{ item }}"
+    state: present
+  loop: [false, true]
+
+# release name = v<VERSION>-<commit>, the same name the CI pipeline gives the same commit
+- name: Release directory (0775 - the bot may remove it when it gets old)
   ansible.builtin.file:
-    path: "/opt/{{ app_name }}/releases/v{{ app_version }}"
+    path: "/opt/{{ app_name }}/releases/{{ app_release }}"
     state: directory
     owner: "{{ app_user }}"
     group: "{{ app_user }}"
-    mode: "0755"
+    mode: "0775"
 
 - name: Application code
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../app/taskflow_api.py"
-    dest: "/opt/{{ app_name }}/releases/v{{ app_version }}/taskflow_api.py"
+    dest: "/opt/{{ app_name }}/releases/{{ app_release }}/taskflow_api.py"
     owner: "{{ app_user }}"
     group: "{{ app_user }}"
     mode: "0755"
   notify: Restart taskflow
 
-- name: Current release symlink (rollback = point it to an older release)
+- name: Current release symlink (rollback = point it to an older release, see scripts/release.sh)
   ansible.builtin.file:
     path: "/opt/{{ app_name }}/current"
-    src: "/opt/{{ app_name }}/releases/v{{ app_version }}"
+    src: "/opt/{{ app_name }}/releases/{{ app_release }}"
     state: link
     owner: "{{ app_user }}"
     group: "{{ app_user }}"
@@ -52,6 +65,27 @@
 - name: Service enabled at boot and running
   ansible.builtin.systemd_service:
     name: taskflow
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# ---------- health check: restarts the API when it hangs (a crash is handled by Restart=always)
+- name: Health check script
+  ansible.builtin.template:
+    src: taskflow-healthcheck.sh.j2
+    dest: /usr/local/bin/taskflow-healthcheck.sh
+    mode: "0755"
+
+- name: Health check service and timer (every minute)
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [taskflow-healthcheck.service, taskflow-healthcheck.timer]
+
+- name: Health check timer enabled and running
+  ansible.builtin.systemd_service:
+    name: taskflow-healthcheck.timer
     enabled: true
     state: started
     daemon_reload: true

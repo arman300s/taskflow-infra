@@ -1,0 +1,89 @@
+# Release of the TaskFlow API with a manual approval ("rollout button").
+#   push to main that changes the API -> CI -> waits for "Review deployments -> Approve" -> release
+#   Actions -> Deploy API -> Run workflow -> deploy | rollback   (manual, also needs the approval)
+# The release itself is scripts/release.sh: health check + automatic rollback when it fails.
+name: Deploy API
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - app/taskflow_api.py
+      - scripts/release.sh
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy = the selected branch, rollback = back to the previous release"
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+      release:
+        description: "rollback only: release name, e.g. v1.1.0-68c71ed (empty = previous)"
+        required: false
+        default: ""
+
+# one release at a time; a newer run waits instead of cancelling one in progress
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    if: github.event_name == 'push' || inputs.action == 'deploy'
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    # a rollback does not wait for CI - the old release was already tested
+    if: always() && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && inputs.action == 'rollback'))
+    runs-on: ubuntu-latest
+    environment:
+      name: production          # required reviewers on this environment = the approval button
+      url: ${{ steps.target.outputs.url }}
+    env:
+      ACTION: ${{ inputs.action || 'deploy' }}
+      RELEASE: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # the address comes from the inventory OpenTofu generated: after a rebuild, commit it and
+      # the pipeline follows the new server - nothing to change in GitHub settings
+      - name: Target server (tf-app in ansible/inventory/hosts.yml)
+        id: target
+        run: |
+          host=$(sed -n 's/^ *tf-app: { ansible_host: \([^,]*\),.*/\1/p' ansible/inventory/hosts.yml)
+          test -n "$host"
+          echo "host=$host" >> "$GITHUB_OUTPUT"
+          echo "url=http://$host/" >> "$GITHUB_OUTPUT"
+
+      - name: SSH key of automation_bot
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ steps.target.outputs.host }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/taskflow_automation_ed25519
+          chmod 600 ~/.ssh/taskflow_automation_ed25519
+          ssh-keyscan -T 15 -t ed25519 "$HOST" > ~/.ssh/known_hosts_taskflow
+
+      - name: Release (${{ env.ACTION }})
+        run: scripts/release.sh "$ACTION" "$RELEASE"
+
+      - name: Check from the internet through Nginx
+        env:
+          HOST: ${{ steps.target.outputs.host }}
+        run: curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "http://$HOST/api/health"
+
+      - name: Releases on the server
+        if: always()
+        run: |
+          {
+            echo "### $ACTION on tf-app"
+            echo '```'
+            scripts/release.sh list || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

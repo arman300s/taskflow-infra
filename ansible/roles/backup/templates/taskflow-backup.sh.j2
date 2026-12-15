@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# TaskFlow backup: a local copy on this server + an off-site copy in the OCI bucket (tofu/backup.tf),
+# so the data survives the loss of the whole server.
+#   taskflow-backup.sh db    pg_dump of the database   (tf-db, cron 02:00)
+#   taskflow-backup.sh app   tasks.json of the API      (tf-app, cron 02:10)
+# The server has only a write link: it can upload backups, but cannot read, list or delete them.
+set -euo pipefail
+KIND=${1:-}
+DIR=/var/backups/{{ app_name }}/$KIND
+STAMP=$(date +%F_%H%M)
+# shellcheck disable=SC1091
+. /etc/{{ app_name }}/backup.env   # BACKUP_URL=...
+
+case $KIND in
+  db)
+    FILE=$DIR/{{ db_name }}_$STAMP.sql.gz
+    # --clean --if-exists: the dump drops and recreates the tables, so it restores over an existing schema
+    runuser -u postgres -- pg_dump --clean --if-exists {{ db_name }} | gzip > "$FILE" ;;
+  app)
+    DATA=/var/lib/{{ app_name }}/tasks.json
+    [[ -f $DATA ]] || { echo "no $DATA yet - nothing to back up"; exit 0; }
+    FILE=$DIR/tasks_$STAMP.json.gz
+    gzip -c "$DATA" > "$FILE" ;;
+  *)
+    echo "usage: $0 db|app" >&2; exit 2 ;;
+esac
+chmod 600 "$FILE"
+echo "local copy: $FILE ($(stat -c %s "$FILE") bytes)"
+find "$DIR" -name '*.gz' -mtime +{{ backup_keep_days }} -delete
+
+if [[ -z ${BACKUP_URL:-} ]]; then
+  echo "BACKUP_URL is not set - off-site copy skipped"; exit 0
+fi
+NAME=$(basename "$FILE")
+EXT=${NAME#*.}   # sql.gz | json.gz
+for object in "$KIND/$NAME" "$KIND/latest.$EXT"; do
+  curl -fsS --retry 3 --retry-all-errors --max-time 300 -T "$FILE" "$BACKUP_URL$object"
+  echo "off-site copy: $object"
+done

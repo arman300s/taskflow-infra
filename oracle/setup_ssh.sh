@@ -12,6 +12,7 @@ PUB=$(cat "$KEY.pub")
 
 for vm in "${VMS[@]}"; do
   echo ">> $vm"
+  # shellcheck disable=SC2087  # $PUB is expanded on purpose here, on the laptop
   ssh "$vm" sudo bash -s <<REMOTE
 set -e
 # 2. install public key for automation_bot

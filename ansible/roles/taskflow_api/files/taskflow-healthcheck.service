@@ -1,0 +1,7 @@
+[Unit]
+Description=TaskFlow API health check (restart when hung)
+After=taskflow.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/taskflow-healthcheck.sh

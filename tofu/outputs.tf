@@ -17,3 +17,14 @@ output "images" {
 output "website" {
   value = "http://${oci_core_instance.server["tf-web"].public_ip}"
 }
+
+# pre-authenticated links of the backup bucket (secrets - read by Ansible at run time, never in git)
+output "backup_write_url" {
+  value     = "${local.objectstorage_url}${oci_objectstorage_preauthrequest.backup_write.access_uri}"
+  sensitive = true
+}
+
+output "backup_read_url" {
+  value     = "${local.objectstorage_url}${oci_objectstorage_preauthrequest.backup_read.access_uri}"
+  sensitive = true
+}

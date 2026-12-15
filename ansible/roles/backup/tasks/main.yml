@@ -1,0 +1,40 @@
+# Final: daily backups of the data to the OCI bucket (off-site), restore with restore.yml
+#   db  - PostgreSQL dump on tf-db
+#   app - tasks.json of the API on tf-app
+- name: Local backup directory
+  ansible.builtin.file:
+    path: "/var/backups/{{ app_name }}/{{ tf_role }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write link of the bucket (secret - root only)
+  ansible.builtin.copy:
+    dest: "/etc/{{ app_name }}/backup.env"
+    content: "BACKUP_URL={{ backup_write_url }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Backup script
+  ansible.builtin.template:
+    src: taskflow-backup.sh.j2
+    dest: "/usr/local/bin/{{ app_name }}-backup.sh"
+    mode: "0755"
+
+- name: Daily backup (cron)
+  ansible.builtin.cron:
+    name: "taskflow {{ tf_role }} backup"
+    cron_file: "taskflow-backup-{{ tf_role }}"
+    user: root
+    minute: "{{ '0' if tf_role == 'db' else '10' }}"
+    hour: "2"
+    job: "/usr/local/bin/{{ app_name }}-backup.sh {{ tf_role }} 2>&1 | logger -t taskflow-backup"
+
+- name: Old cron file of SIS1 (replaced by the one above)
+  ansible.builtin.file:
+    path: /etc/cron.d/taskflow-backup
+    state: absent
+

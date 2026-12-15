@@ -1,0 +1,68 @@
+# Final: restore the newest off-site backup (OCI bucket) - after a server was rebuilt.
+#   ansible-playbook restore.yml                        # only where the data is missing
+#   ansible-playbook restore.yml -e force=true          # overwrite the current data
+#   ansible-playbook restore.yml -e backup_name=2026-12-15_0200   # a dated backup instead of the latest
+# "Missing" = empty database (no rows in users and tasks) / no tasks.json, so running it on a
+# healthy server changes nothing.
+- name: Restore the database
+  hosts: db
+  become: true
+  vars:
+    object: "db/{{ ('taskflow_' ~ backup_name ~ '.sql.gz') if backup_name is defined else 'latest.sql.gz' }}"
+  tasks:
+    - name: Rows in the database now
+      ansible.builtin.command: psql -tA -d {{ db_name }} -c "select (select count(*) from users) + (select count(*) from tasks)"
+      become_user: postgres
+      register: db_rows
+      changed_when: false
+
+    - name: Restore {{ object }}
+      when: force | default(false) | bool or db_rows.stdout | int == 0
+      block:
+        - name: Download {{ object }}
+          ansible.builtin.get_url:
+            url: "{{ backup_read_url }}{{ object }}"
+            dest: "/var/backups/{{ app_name }}/db/restore.sql.gz"
+            mode: "0600"
+            force: true
+
+        - name: Load it into PostgreSQL (the dump drops and recreates the tables)
+          ansible.builtin.shell: |
+            set -o pipefail
+            gunzip -c /var/backups/{{ app_name }}/db/restore.sql.gz | runuser -u postgres -- psql -v ON_ERROR_STOP=1 -q -d {{ db_name }}
+          args: { executable: /bin/bash }
+          changed_when: true
+
+- name: Restore the API data
+  hosts: app
+  become: true
+  vars:
+    object: "app/{{ ('tasks_' ~ backup_name ~ '.json.gz') if backup_name is defined else 'latest.json.gz' }}"
+    data_file: "/var/lib/{{ app_name }}/tasks.json"
+  tasks:
+    - name: Is there data already
+      ansible.builtin.stat:
+        path: "{{ data_file }}"
+      register: data
+
+    - name: Restore {{ object }}
+      when: force | default(false) | bool or not data.stat.exists
+      block:
+        - name: Download {{ object }}
+          ansible.builtin.get_url:
+            url: "{{ backup_read_url }}{{ object }}"
+            dest: "/var/backups/{{ app_name }}/app/restore.json.gz"
+            mode: "0600"
+            force: true
+
+        # the API reads the file on every request - no restart needed
+        - name: Put it in place (written to a temp file, then renamed - like the API does)
+          ansible.builtin.shell: |
+            set -o pipefail
+            gunzip -c /var/backups/{{ app_name }}/app/restore.json.gz > {{ data_file }}.restore
+            python3 -c 'import json,sys; json.load(open(sys.argv[1]))' {{ data_file }}.restore
+            chown {{ app_user }}:{{ app_user }} {{ data_file }}.restore
+            chmod 0640 {{ data_file }}.restore
+            mv -f {{ data_file }}.restore {{ data_file }}
+          args: { executable: /bin/bash }
+          changed_when: true

@@ -41,6 +41,12 @@
     - { role: nginx,      tags: [nginx, sis1] }
     - { role: status_app, tags: [status, sis5] }
 
+- name: Daily off-site backups of the data (final)
+  hosts: db:app
+  become: true
+  roles:
+    - { role: backup, tags: [backup, final] }
+
 - name: Smoke tests of every part
   hosts: all
   become: true

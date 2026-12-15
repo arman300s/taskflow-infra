@@ -13,7 +13,13 @@ node_roles: "{{ [tf_role] }}"
 app_name: taskflow
 app_user: taskflow
 app_port: 8000
-app_version: "1.1.0"
+# version from the code itself (one source of truth) and the release name on the server:
+# v<VERSION>-<commit> - the same name scripts/release.sh (CI) gives the same commit
+app_version: >-
+  {{ lookup('file', playbook_dir ~ '/../app/taskflow_api.py')
+     | regex_findall('^VERSION = "([^"]+)"', multiline=True) | first }}
+app_release: >-
+  v{{ app_version }}-{{ lookup('pipe', 'git -C ' ~ playbook_dir ~ ' rev-parse --short=7 HEAD') }}
 db_name: taskflow
 db_user: taskflow
 db_password: "{{ vault_db_password }}"
@@ -33,6 +39,13 @@ status_image: "{{ dockerhub_user }}/taskflow-status"
 status_image_tag: "1.0.0"
 status_port: 8080
 dockerhub_user: armanj8543foiun
+
+# Final: off-site backups in the OCI bucket made by OpenTofu (tofu/backup.tf).
+# The links are pre-authenticated URLs: read from the tofu state at run time, never stored in git.
+# Servers get only the write link (upload, no read/delete); the read link is used by restore.yml.
+backup_write_url: "{{ lookup('pipe', 'cd ' ~ playbook_dir ~ '/../tofu && tofu output -raw backup_write_url 2>/dev/null || true') }}"
+backup_read_url: "{{ lookup('pipe', 'cd ' ~ playbook_dir ~ '/../tofu && tofu output -raw backup_read_url') }}"
+backup_keep_days: 7   # local copies on the server; the bucket keeps every version
 
 # SIS2: roles and users
 role_groups: [tf-admins, tf-developers, tf-auditors, tf-automation]

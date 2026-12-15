@@ -1,4 +1,4 @@
-# SIS1: PostgreSQL on tf-db - private network only, database + user, daily backup
+# SIS1: PostgreSQL on tf-db - private network only, database + user (backups: backup role)
 - name: PostgreSQL server and Python driver for Ansible
   ansible.builtin.apt:
     name: [postgresql, python3-psycopg2]
@@ -61,12 +61,3 @@
   loop: [users, tasks]
   become: true
   become_user: postgres
-
-- name: Daily backup at 02:00
-  ansible.builtin.cron:
-    name: taskflow db backup
-    cron_file: taskflow-backup
-    user: root
-    minute: "0"
-    hour: "2"
-    job: /usr/local/bin/{{ app_name }}-backup.sh

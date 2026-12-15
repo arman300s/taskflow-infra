@@ -1,0 +1,69 @@
+# CI: every push and pull request. Also called by deploy.yml before a release.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    name: API tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python files compile
+        run: python3 -m py_compile app/taskflow_api.py status-app/status_app.py
+      - name: Start the API and call every endpoint
+        run: scripts/test_api.sh
+
+  scripts:
+    name: Shell scripts (shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: git ls-files '*.sh' | xargs shellcheck --severity=warning
+
+  ansible:
+    name: Ansible syntax
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ansible
+    env:
+      # the real vault password never leaves the laptop; a syntax check does not decrypt anything
+      ANSIBLE_VAULT_PASSWORD_FILE: /tmp/no-vault-pass
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ansible and the collections
+        run: |
+          pip install --quiet ansible-core
+          ansible-galaxy collection install -r requirements.yml
+          echo none > /tmp/no-vault-pass
+      - name: Syntax check of every playbook
+        run: for p in site.yml smoke.yml restore.yml; do ansible-playbook --syntax-check "$p"; done
+
+  tofu:
+    name: OpenTofu format and validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tofu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+      - run: tofu fmt -check -diff
+      - run: tofu init -backend=false -input=false
+      - run: tofu validate
+
+  image:
+    name: Container image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build (no push - publishing stays 'make image')
+        run: docker build -t taskflow-status:ci status-app

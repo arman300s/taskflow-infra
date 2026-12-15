@@ -54,6 +54,12 @@ resource "oci_core_instance" "server" {
 
   freeform_tags = { project = "taskflow", role = each.value.role }
 
+  # reliability: after a hardware failure or maintenance of the physical host Oracle brings the VM
+  # back in the state it was in (running -> rebooted on a healthy host), without anyone doing anything
+  availability_config {
+    recovery_action = "RESTORE_INSTANCE"
+  }
+
   # a server that already exists stays in its availability domain when ad_number is changed
   # to create the missing ones elsewhere (the subnet is regional, so they can still talk)
   lifecycle {

@@ -55,6 +55,29 @@
   changed_when: false
   when: tf_role == 'app'
 
+# ---------- final: releases, self-healing, backups
+- name: "release | automation_bot (CI) can write releases and the live release is healthy"
+  ansible.builtin.shell: |
+    set -e
+    sudo -u automation_bot test -w /opt/{{ app_name }}/releases
+    test -f /opt/{{ app_name }}/current/taskflow_api.py
+    systemctl is-enabled taskflow-healthcheck.timer
+    systemctl is-active taskflow-healthcheck.timer
+    systemctl show taskflow -p Restart --value
+  register: t_release
+  changed_when: false
+  failed_when: t_release.rc != 0 or t_release.stdout_lines[-1] != 'always'
+  when: tf_role == 'app'
+
+- name: "backup | daily cron, script and the off-site bucket link"
+  ansible.builtin.shell: |
+    set -e
+    test -x /usr/local/bin/{{ app_name }}-backup.sh
+    grep -q '{{ app_name }}-backup.sh {{ tf_role }}' /etc/cron.d/taskflow-backup-{{ tf_role }}
+    grep -q '^BACKUP_URL=https://objectstorage\.' /etc/{{ app_name }}/backup.env
+  changed_when: false
+  when: tf_role in ['db', 'app']
+
 # ---------- packages
 - name: "packages | jq, fail2ban (apt) and node_exporter (binary) installed"
   ansible.builtin.command: bash -c 'jq --version && fail2ban-client --version | head -1 && node_exporter --version 2>&1 | head -1'
